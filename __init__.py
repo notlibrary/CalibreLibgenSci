@@ -9,7 +9,10 @@ from calibre.gui2 import open_url
 from calibre.gui2.store import StorePlugin
 from calibre.gui2.store.search_result import SearchResult
 from calibre.gui2.store.web_store_dialog import WebStoreDialog
-from PyQt5.Qt import QUrl
+try:
+    from qt.core import QUrl
+except ImportError:
+    from PyQt5.Qt import QUrl
 
 from calibre_plugins.libgen_non_fiction.libgen_client import LibgenNonFictionClient
 
@@ -37,38 +40,19 @@ class LibgenSciStore(StorePlugin):
         self.libgen = LibgenNonFictionClient()
 
     def search(self, query, max_results=25, timeout=60):
-        """Searches LibGen for Books. Since the mirror links are not direct
-        downloads, it should not provide these as `s.downloads`.
-        """
-        debug_print = partial(module_debug_print, 'LibgenSciStore:search:')
-        debug_print('search:query = ', query)
-
-        libgen_results = self.libgen.search(query, max_results)
-        debug_print('Search URL: ', self.libgen.search_url)
-        debug_print('Total Books Found: ', self.libgen.total_results)
-        
-        for result in libgen_results.results[:min(max_results, len(libgen_results.results))]:
-            debug_print('result.title = ', result.title)
-
-            for mirror in result.mirrors[0:1]:  # Calibre only shows 1 anyway
-                debug_print('result.mirror.url = ', mirror.url)
-
-                s = SearchResult()
-
-                s.store_name = PLUGIN_NAME
-                s.cover_url = result.image_url
-                s.title = '{} ({});({}, {}{});(p{})'.format(
-                    result.title, result.series, result.language, mirror.size, mirror.unit, result.poffset)
-                s.author = result.authors
-                s.price = '0.00'
-                s.detail_item = result.md5
-                s.drm = SearchResult.DRM_UNLOCKED
-                s.formats = mirror.file_extension
-                s.plugin_author = PLUGIN_AUTHORS
-
-                debug_print('s = ', s)
-
-                yield s
+        """Search LibGen and let Calibre resolve downloads in its details workers."""
+        for book in self.libgen.search(query, max_results, timeout):
+            result = SearchResult()
+            result.store_name = PLUGIN_NAME
+            result.title = '{} ({}, {});(p{})'.format(
+                book.title, book.language, book.size, book.poffset)
+            result.author = book.authors
+            result.price = '0.00'
+            result.detail_item = book.md5
+            result.drm = SearchResult.DRM_UNLOCKED
+            result.formats = book.file_extension
+            result.plugin_author = PLUGIN_AUTHORS
+            yield result
 
     def open(self, parent=None, detail_item=None, external=False):
         """Open the specified item in the external, or Calibre's browser
@@ -96,10 +80,11 @@ class LibgenSciStore(StorePlugin):
             d.set_tags(self.config.get('tags', ''))
             d.exec_()
 
-    def get_details(self, search_result, details):
-        url = self.libgen.get_detail_url(search_result.detail_item)
-        download = self.libgen.get_download_url(search_result.detail_item)
-        search_result.downloads[search_result.formats] = download
+    def get_details(self, search_result, timeout):
+        download = self.libgen.get_download_url(search_result.detail_item, timeout)
+        if download:
+            search_result.downloads[search_result.formats] = download
+
 
 class LibgenStoreWrapper(StoreBase):
     name                    = PLUGIN_NAME
